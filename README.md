@@ -266,7 +266,7 @@ defmodule MyApp.Hooks.AllowEctoSandbox do
   import Phoenix.Component
 
   def on_mount(:default, _params, _session, socket) do
-    if Application.compile_env(:your_app, :sandbox, false), do: allow_ecto_sandbox(socket)
+    if Application.get_env(:your_app, :sandbox, false), do: allow_ecto_sandbox(socket)
     {:cont, socket}
   end
 
