@@ -887,9 +887,52 @@ defmodule Wallaby.Browser do
   end
 
   def text(%Session{} = session) do
-    session
-    |> find(Query.css("body"))
-    |> Element.text()
+    with_body_text(session, &{:ok, &1})
+  end
+
+  defp with_body_text(session, callback) do
+    query = Query.css("body")
+    body = find(session, query)
+    start_time = current_time()
+    find_body = fn -> find_replacement_body(session, query, start_time) end
+    poll_body_text(body, find_body, callback, start_time)
+  end
+
+  defp find_replacement_body(session, query, start_time) do
+    result =
+      retry(
+        fn ->
+          try do
+            case run_query_once(session, query) do
+              {:error, :stale_reference} -> {:error, :stale_body}
+              result -> result
+            end
+          rescue
+            error in StaleReferenceError -> {:error, {error, __STACKTRACE__}}
+          end
+        end,
+        start_time
+      )
+
+    case result do
+      {:error, :stale_body} -> raise StaleReferenceError
+      {:error, {%StaleReferenceError{} = error, stacktrace}} -> reraise error, stacktrace
+      result -> find_result(session, query, result)
+    end
+  end
+
+  defp poll_body_text(body, find_body, callback, start_time) do
+    case retry(fn -> callback.(Element.text(body)) end, start_time) do
+      {:ok, value} -> value
+      {:error, false} -> false
+    end
+  rescue
+    error in StaleReferenceError ->
+      if max_time_exceeded?(start_time) do
+        reraise error, __STACKTRACE__
+      else
+        poll_body_text(find_body.(), find_body, callback, start_time)
+      end
   end
 
   @doc """
@@ -948,7 +991,11 @@ defmodule Wallaby.Browser do
   """
   @spec find(parent, Query.t()) :: Element.t() | [Element.t()]
   def find(parent, %Query{} = query) do
-    case execute_query(parent, query) do
+    find_result(parent, query, execute_query(parent, query))
+  end
+
+  defp find_result(parent, query, result) do
+    case result do
       {:ok, query} ->
         query
         |> Query.result()
@@ -1084,9 +1131,9 @@ defmodule Wallaby.Browser do
   end
 
   def has_text?(%Session{} = session, text) when is_binary(text) do
-    session
-    |> find(Query.css("body"))
-    |> has_text?(text)
+    with_body_text(session, fn body_text ->
+      if body_text =~ text, do: {:ok, true}, else: {:error, false}
+    end)
   end
 
   def has_text?(parent, text) when is_binary(text) do
@@ -1493,24 +1540,27 @@ defmodule Wallaby.Browser do
     end
   end
 
-  def execute_query(%{driver: driver} = parent, query) do
+  def execute_query(parent, query) do
     retry(fn ->
       try do
-        with {:ok, query} <- Query.validate(query),
-             compiled_query <- Query.compile(query),
-             {:ok, elements} <- driver.find_elements(parent, compiled_query),
-             {:ok, elements} <- validate_visibility(query, elements),
-             {:ok, elements} <- validate_text(query, elements),
-             {:ok, elements} <- validate_selected(query, elements),
-             {:ok, elements} <- validate_count(query, elements),
-             {:ok, elements} <- do_at(query, elements) do
-          {:ok, %{query | result: elements}}
-        end
+        run_query_once(parent, query)
       rescue
-        StaleReferenceError ->
-          {:error, :stale_reference}
+        StaleReferenceError -> {:error, :stale_reference}
       end
     end)
+  end
+
+  defp run_query_once(%{driver: driver} = parent, query) do
+    with {:ok, query} <- Query.validate(query),
+         compiled_query <- Query.compile(query),
+         {:ok, elements} <- driver.find_elements(parent, compiled_query),
+         {:ok, elements} <- validate_visibility(query, elements),
+         {:ok, elements} <- validate_text(query, elements),
+         {:ok, elements} <- validate_selected(query, elements),
+         {:ok, elements} <- validate_count(query, elements),
+         {:ok, elements} <- do_at(query, elements) do
+      {:ok, %{query | result: elements}}
+    end
   end
 
   defp max_time_exceeded?(start_time) do
