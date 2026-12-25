@@ -12,6 +12,10 @@ defmodule Wallaby.Helpers.KeyCodesTest do
     assert json(["te", :enter]) == "{\"value\": [\"t\",\"e\",\"\\uE007\"]}"
   end
 
+  test "encoding strings with quotes and backslashes as valid JSON" do
+    assert json([~s(a"\\)]) |> Jason.decode!() == %{"value" => ["a", "\"", "\\"]}
+  end
+
   test "ensuring chars returns list of strings" do
     assert chars([:enter]) == ["\\uE007"]
     assert chars(:enter) == ["\\uE007"]
