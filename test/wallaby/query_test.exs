@@ -95,6 +95,11 @@ defmodule Wallaby.QueryTest do
       query = Query.css("#test", minimum: 5, maximum: 3)
       assert Query.validate(query) == {:error, :min_max}
     end
+
+    test "when only a maximum is set" do
+      query = Query.css("#test", maximum: 3)
+      assert Query.validate(query) == {:ok, query}
+    end
   end
 
   describe "visible/2" do

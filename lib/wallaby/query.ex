@@ -444,7 +444,8 @@ defmodule Wallaby.Query do
 
   def validate(query) do
     cond do
-      query.conditions[:minimum] > query.conditions[:maximum] ->
+      query.conditions[:minimum] && query.conditions[:maximum] &&
+          query.conditions[:minimum] > query.conditions[:maximum] ->
         {:error, :min_max}
 
       Query.visible?(query) != true && Query.inner_text(query) ->
